@@ -18,6 +18,17 @@ mmw 的模板槽位**按 YAML 解析**。把 `acl4ssr-ai-chain-v2.ini` 直接放
 
 所以 INI 保持唯一事实来源，另存一份编译产物 `my_clash.yaml` 给 mmw 用。
 
+模板中的 DNS 使用 DoH，HTTP 和 SOCKS 代理端口默认仅供本机使用。重新编译时，
+生成器从 `--base` 复制 DNS 和监听设置。使用带这些设置的骨架，并在刷新订阅后检查客户端最终配置。
+需要让网站和 DNS 一起走加密节点时，使用[客户端全隧道覆写](privacy.md)。
+
+## 全隧道独立订阅
+
+1. 上传 [`mmw/full-tunnel-privacy.yaml`](../mmw/full-tunnel-privacy.yaml) 作为独立规则模板。新建 `chainproxy-privacy`，绑定这份模板，并用同一个 YAML 作为订阅原始内容。模板生成失败时，原始内容会拒绝流量。
+2. 按顺序拼接 [`overrides/full-tunnel-privacy.js`](../overrides/full-tunnel-privacy.js) 和 [`mmw/full-tunnel-privacy.post_fetch.js`](../mmw/full-tunnel-privacy.post_fetch.js)，保存为一个 `post_fetch` 脚本。仅把该脚本选入 `chainproxy-privacy`。模板标记限制了脚本的应用范围。
+3. 在 `chainproxy-privacy` 开启自动应用，只选该覆写脚本，并将自定义规则 ID 配置为非空且无匹配项的列表。这样全局自定义规则不会被补到全隧道规则前。保留 `chainproxy` 供日常分流使用。
+4. 用 Clash/Mihomo 客户端格式下载新订阅，检查 `mode: rule`、TUN 严格路由、TCP 和 UDP DNS 接管，以及 `加密隧道` 组。订阅 YAML 已含规则和 DNS。使用手机或桌面客户端时，确认客户端实际启用了 TUN。
+
 ## 生成与部署
 
 ```bash

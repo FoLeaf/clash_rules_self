@@ -12,9 +12,16 @@ still required.
 本次只调整目标规则、必要的匹配顺序，以及代理规则后的同条件 REJECT。
 国内服务和 Steam 定位/下载继续直连；游戏、微软、苹果等沿用原策略组。
 
-MiSub 内置转换可直接使用这个原文件，无需客户端覆写脚本。保留已有 DNS 设置，并在需要
-VLESS UDP 转发时开启 MiSub 的 UDP 转发选项。步骤见 [`docs/misub.md`](docs/misub.md)。
+MiSub 内置转换可直接使用这个原文件。用 [`configs/misub-dns.yaml`](configs/misub-dns.yaml)
+启用加密 DNS。需要 VLESS UDP 转发时，在 MiSub 开启 UDP 转发选项。步骤见
+[`docs/misub.md`](docs/misub.md)。
 规则按所选策略执行，手动选择 DIRECT 的原有能力保留。
+
+## DNS 与网站域名隐私
+
+默认分流使用加密 DNS。直连网站的目标 IP 和未加密的 TLS SNI 仍可能被网络路径上的设备看到。
+需要让 DNS 和网站连接一起走加密节点时，可以使用
+[妙妙屋全隧道订阅](docs/mmw.md#全隧道独立订阅)或[客户端覆写](docs/privacy.md)。
 
 ## Routing Defaults
 

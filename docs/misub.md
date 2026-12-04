@@ -7,8 +7,9 @@
 ## 配置
 
 1. MiSub 使用内置引擎，规则模板仍选择原来的 INI 文件或它的原 URL，不需要换文件名。
-2. 保留已有 DNS。用户提供的 DNS 已有 `direct-nameserver-follow-policy: false`，
-   国内直连解析与代理 DoH 分开；`configs/misub-dns.yaml` 仅作为该配置的保存副本。
+2. 将 [`configs/misub-dns.yaml`](../configs/misub-dns.yaml) 粘贴到 MiSub 的自定义 DNS 编辑器并保存。
+   直连网站和节点使用直连 DoH。默认网站解析使用 `♻️ 自动选择` 下的代理连接 DoH。
+   需要保护直连网站的域名时，使用[客户端全隧道覆写](privacy.md)。
 3. VLESS 需要代理 UDP 时，在 MiSub 开启 UDP 转发，并检查输出节点的 `udp: true`。
    这项节点能力由后端设置，规则不会改写节点参数或分组。
 4. 更新订阅，检查 Claude 命中原有 AI 分组，国内服务和 Steam 下载仍直连。
