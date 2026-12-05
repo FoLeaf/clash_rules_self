@@ -56,6 +56,22 @@ ssh -p 42387 root@107.174.123.74 \
 
 出现 `模板生成失败，回退到原始文件` 就是又回到旧规则了。
 
+## chainproxy 的 DNS 引导和 UDP 兜底
+
+`chainproxy` 使用独立的 `chainproxy-dns-compact.yaml`。从妙妙屋正在使用的
+`my_clash.yaml` 生成该模板，可以保留现有分流和代理组。
+
+```powershell
+python -B tools/build_chainproxy_template.py --base my_clash.yaml -o chainproxy-dns-compact.yaml
+```
+
+生成器将 `dns.default-nameserver` 换成 IP 形式的 DoH。它把同一代理组的连续域名
+兜底合并为 `OR`，并将合并后的兜底放在下一条其他策略之前。当前模板共有 339 条
+规则，其中 55 条目标是 `REJECT`。代理规则和直连规则保留原顺序。
+
+上传生成的模板后，在妙妙屋将它绑定到 `chainproxy`。保留该订阅已有的 ISP
+`post_fetch` 脚本绑定。客户端沿用原订阅链接刷新即可。
+
 ## ISP 住宅落地（双跳）
 
 外部 ISP 订阅（`ai01.teleapi.top` 那类静态住宅）的节点**不进 mmw 节点表**，而是由客户端按
@@ -118,7 +134,6 @@ selected_ids=[1]   → post_fetch 脚本执行成功
   节点覆盖，并同步分组里的节点名。仓库里这份因此写成 `proxies: []`，避免把节点凭据推到公开仓库。
 - **规则段的 `RULE-SET` tag 必须和 `rule-providers` 的键一致**。`Google.list` 对应的 tag 是
   `Google`，而 `cncidr.txt` 就保留扩展名，所以 tag 一律按 URL 从 provider 表反查，不靠文件名猜。
-- **订阅之间共用同一个模板**。改一次，`mirage` 和 `sublinkpro` 同时生效（实测两者都变成
-  35281 字节、434 条规则）。
+- **共用模板的订阅会一起更新**。只给 `chainproxy` 更新 DNS 和 UDP 兜底时，绑定它的独立模板。
 - **模板失败不会自愈**。它只是回退，不会告警；`tests/test_mmw_template.py` 用"INI 重新编译
   后必须等于仓库里的 YAML"来卡住漂移。
