@@ -240,8 +240,9 @@ class ConfigTests(unittest.TestCase):
         groups = {group.split("`")[0]: group for group in values(self.text, "custom_proxy_group")}
         original = (ROOT / "tests/fixtures/original-groups.txt").read_text(encoding="utf-8")
         previous = values(original, "custom_proxy_group")
-        self.assertEqual(list(groups), [g.split("`")[0] for g in previous] +
-                         [DNS_EXIT, ENTRY, GUARD, LANDING, CHAIN_FALLBACK])
+        original_names = [g.split("`")[0] for g in previous]
+        self.assertEqual(list(groups), [NODE, ENTRY, GUARD, LANDING, CHAIN_FALLBACK,
+                                        *original_names[1:], DNS_EXIT])
         ordinary = ["SG transit", "New transit"]
         homes = ["US " + label for label in ("家宽", "家庭", "原生", "ISP", "住宅", "静态",
                                               "residential", "isp")]

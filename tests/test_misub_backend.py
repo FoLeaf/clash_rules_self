@@ -57,6 +57,7 @@ class MiSubGenerationTests(unittest.TestCase):
         config = render(template, proxies=proxies)
         groups = {g["name"]: g for g in config["proxy-groups"]}
         entry, landing, fallback = "🚀 前置", "🌄 落地ISP (双跳)", "🛟 落地回落 (双跳)"
+        self.assertEqual(list(groups)[:5], ["🚀 节点选择", entry, "🔒 前置保护", landing, fallback])
         ordinary = ["SG transit", "JP new"]
         self.assertEqual(groups[entry]["type"], "fallback")
         self.assertEqual(groups[entry]["url"], "http://www.gstatic.com/generate_204")
