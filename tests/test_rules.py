@@ -62,6 +62,10 @@ FALLBACK = "\U0001f41f \u6f0f\u7f51\u4e4b\u9c7c"
 GAMES = "\U0001f3ae \u6e38\u620f\u5e73\u53f0"
 APPLE = "\U0001f34e \u82f9\u679c\u670d\u52a1"
 MICROSOFT = "\u24c2\ufe0f \u5fae\u8f6f\u670d\u52a1"
+ENTRY = "🚀 前置"
+LANDING = "🌄 落地ISP (双跳)"
+CHAIN_FALLBACK = "🛟 落地回落 (双跳)"
+BUSINESS_GROUPS = {TELEGRAM, AI, MEDIA, SOCIAL, MICROSOFT, APPLE, GAMES, FALLBACK}
 GOOGLE_AI_HOSTS = (
     "ai.google.dev", "ai.studio", "aistudio.google.com", "antigravity.google",
     "antigravity.google.com", "antigravity-unleash.goog", "deepmind.com",
@@ -233,7 +237,16 @@ class ConfigTests(unittest.TestCase):
     def test_select_defaults_and_optional_residential_nodes(self):
         groups = {group.split("`")[0]: group for group in values(self.text, "custom_proxy_group")}
         original = (ROOT / "tests/fixtures/original-groups.txt").read_text(encoding="utf-8")
-        self.assertEqual(values(self.text, "custom_proxy_group"), values(original, "custom_proxy_group"))
+        # Only business selectors gain the new option. In particular, node
+        # selection cannot point back to its own fallback group.
+        previous = values(original, "custom_proxy_group")
+        self.assertEqual(list(groups), [g.split("`")[0] for g in previous] +
+                         [ENTRY, LANDING, CHAIN_FALLBACK])
+        for group in previous:
+            fields = group.split("`")
+            if fields[0] in BUSINESS_GROUPS:
+                fields.insert(-1 if fields[-1] == ".*" else len(fields), "[]" + CHAIN_FALLBACK)
+            self.assertEqual(groups[fields[0]], "`".join(fields))
         ordinary_nodes = ["Example SG", "Example US"]
         for name in (AI, SOCIAL, GAMES, FALLBACK):
             self.assertEqual(select_members(groups[name], ordinary_nodes)[0], NODE, name)
@@ -247,6 +260,18 @@ class ConfigTests(unittest.TestCase):
             nodes = [*ordinary_nodes, alternate, preferred]
             self.assertEqual(select_members(groups[name], nodes)[:2], [preferred, alternate])
             self.assertEqual(select_members(groups[name], [alternate, *ordinary_nodes])[0], alternate)
+
+    def test_chain_proxy_declaration_and_entry_filter(self):
+        groups = {g.split("`")[0]: g for g in values(self.text, "custom_proxy_group")}
+        ordinary = ["SG transit", "US new"]
+        residential = ["US " + word for word in ("家宽", "家庭", "原生", "ISP", "住宅", "静态")]
+        self.assertEqual(select_members(groups[ENTRY], ordinary + residential), ordinary)
+        self.assertEqual(values(self.text, "custom_chain_proxy"),
+                         [f"{LANDING}`{ENTRY}`🌄 落地ISP -"])
+        self.assertEqual(groups[LANDING], f"{LANDING}`select`.*")
+        self.assertEqual(groups[CHAIN_FALLBACK].split("`")[1:],
+                         ["fallback", "[]" + LANDING, "[]" + NODE,
+                          "http://www.gstatic.com/generate_204", "300,300"])
 
     def test_override_file_is_inlined_in_order(self):
         block = self.text.split("; BEGIN CN DIRECT OVERRIDES\n", 1)[1]
@@ -1048,12 +1073,14 @@ class GeneratedConfigTests(unittest.TestCase):
             self.assertIn(target, available, rule)
 
     def test_select_groups_match_template(self):
-        nodes = [proxy["name"] for proxy in self.config["proxies"]]
+        copies = [p["name"] for p in self.config["proxies"] if p.get("dialer-proxy") == ENTRY]
+        nodes = [p["name"] for p in self.config["proxies"] if p["name"] not in copies]
         generated = {group["name"]: group for group in self.config["proxy-groups"]}
         for group in values(CONFIG.read_text(encoding="utf-8-sig"), "custom_proxy_group"):
             name, kind, *_ = group.split("`")
             if kind == "select":
-                self.assertEqual(generated[name]["proxies"], select_members(group, nodes), name)
+                expected = copies if name == LANDING and copies else select_members(group, nodes)
+                self.assertEqual(generated[name]["proxies"], expected, name)
 
     def test_openai_voice_no_resolve_is_preserved(self):
         for rule in active_lines(OPENAI_OVERRIDES.read_text(encoding="utf-8")):

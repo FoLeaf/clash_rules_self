@@ -25,10 +25,8 @@ def render(template, **options):
 
 
 class MiSubArtifactTests(unittest.TestCase):
-    def test_original_ini_has_adjacent_guards_without_changing_groups(self):
+    def test_ini_has_adjacent_guards(self):
         text = (ROOT / "acl4ssr-ai-chain-v2.ini").read_text(encoding="utf-8-sig")
-        expected = (ROOT / "tests/fixtures/original-groups.txt").read_text(encoding="utf-8").splitlines()
-        self.assertEqual([line for line in text.splitlines() if line.startswith("custom_proxy_group=")], expected)
         self.assertLess(len(text), 128 * 1024)
         rules = [line for line in text.splitlines() if line.startswith("ruleset=")]
         for index, line in enumerate(rules):
@@ -51,6 +49,26 @@ class MiSubArtifactTests(unittest.TestCase):
 
 @unittest.skipUnless(SOURCE, "Set MISUB_SOURCE for actual backend generation checks")
 class MiSubGenerationTests(unittest.TestCase):
+    def test_double_hop_copies_and_fallback_order(self):
+        template = (ROOT / "acl4ssr-ai-chain-v2.ini").read_text(encoding="utf-8-sig")
+        names = ["SG transit", "US 住宅", "DE isp", "JP new"]
+        proxies = [{"name": name, "type": "socks5", "server": "127.0.0.1", "port": 9000 + i}
+                   for i, name in enumerate(names)]
+        config = render(template, proxies=proxies)
+        groups = {g["name"]: g for g in config["proxy-groups"]}
+        entry, landing, fallback = "🚀 前置", "🌄 落地ISP (双跳)", "🛟 落地回落 (双跳)"
+        self.assertEqual(groups[entry]["proxies"], ["SG transit", "JP new"])
+        copies = ["🌄 落地ISP - " + name for name in names]
+        self.assertEqual(groups[landing]["proxies"], copies)
+        self.assertEqual([p["name"] for p in config["proxies"] if p.get("dialer-proxy") == entry],
+                         copies)
+        self.assertEqual(groups[fallback]["type"], "fallback")
+        self.assertEqual(groups[fallback]["interval"], 300)
+        self.assertEqual(groups[fallback]["proxies"], [landing, "🚀 节点选择"])
+        self.assertEqual({n for n, g in groups.items() if fallback in g["proxies"]},
+                         {"📲 电报消息", "🤖 AI", "🎬 国外流媒体", "🌐 国外社交", "Ⓜ️ 微软服务",
+                          "🍎 苹果服务", "🎮 游戏平台", "🐟 漏网之鱼"})
+
     def test_full_template_preserves_guards_dns_groups_and_udp(self):
         import yaml
         dns = (ROOT / "configs/misub-dns.yaml").read_text(encoding="utf-8")
