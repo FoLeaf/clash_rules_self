@@ -57,10 +57,21 @@ class MiSubGenerationTests(unittest.TestCase):
         config = render(template, proxies=proxies)
         groups = {g["name"]: g for g in config["proxy-groups"]}
         entry, landing, fallback = "🚀 前置", "🌄 落地ISP (双跳)", "🛟 落地回落 (双跳)"
-        self.assertEqual(groups[entry]["proxies"], ["SG transit", "JP new"])
+        ordinary = ["SG transit", "JP new"]
+        self.assertEqual(groups[entry]["type"], "fallback")
+        self.assertEqual(groups[entry]["url"], "http://www.gstatic.com/generate_204")
+        self.assertEqual(groups[entry]["interval"], 300)
+        for name in (entry, "♻️ 自动选择", "⚖️ 负载均衡"):
+            self.assertEqual(groups[name]["proxies"], ordinary, name)
+        self.assertEqual(groups["🔒 前置保护"]["proxies"], [entry, "REJECT"])
+        for name, group in groups.items():
+            self.assertFalse(set(group["proxies"]) & {"US 住宅", "DE isp"}, name)
+        for name in ("🤖 AI", "🌐 国外社交"):
+            self.assertEqual(groups[name]["proxies"],
+                             ["🚀 节点选择", "♻️ 自动选择", "DIRECT", fallback, *ordinary], name)
         copies = ["🌄 落地ISP - " + name for name in names]
         self.assertEqual(groups[landing]["proxies"], copies)
-        self.assertEqual([p["name"] for p in config["proxies"] if p.get("dialer-proxy") == entry],
+        self.assertEqual([p["name"] for p in config["proxies"] if p.get("dialer-proxy") == "🔒 前置保护"],
                          copies)
         self.assertEqual(groups[fallback]["type"], "fallback")
         self.assertEqual(groups[fallback]["interval"], 300)
@@ -68,6 +79,30 @@ class MiSubGenerationTests(unittest.TestCase):
         self.assertEqual({n for n, g in groups.items() if fallback in g["proxies"]},
                          {"📲 电报消息", "🤖 AI", "🎬 国外流媒体", "🌐 国外社交", "Ⓜ️ 微软服务",
                           "🍎 苹果服务", "🎮 游戏平台", "🐟 漏网之鱼"})
+
+    def test_missing_node_classes(self):
+        template = (ROOT / "acl4ssr-ai-chain-v2.ini").read_text(encoding="utf-8-sig")
+        for names in ([], ["US 住宅", "US residential", "DE isp"], ["Transit A"]):
+            with self.subTest(names=names):
+                proxies = [{"name": n, "type": "socks5", "server": "127.0.0.1", "port": 9000 + i}
+                           for i, n in enumerate(names)]
+                config = render(template, proxies=proxies)
+                groups = {g["name"]: g["proxies"] for g in config["proxy-groups"]}
+                targets = set(groups) | {p["name"] for p in config["proxies"]} | {"DIRECT", "REJECT"}
+                for name, members in groups.items():
+                    self.assertTrue(members, name)
+                    self.assertFalse(set(members) - targets, name)
+                if "Transit A" in names:
+                    self.assertEqual(groups["🛟 落地回落 (双跳)"], ["🚀 节点选择"])
+                    self.assertEqual(groups["🚀 前置"], names)
+                else:
+                    self.assertNotIn("🚀 前置", groups)
+                    self.assertEqual(groups["🔒 前置保护"], ["REJECT"])
+                    self.assertEqual(groups["🌐 DNS 出口"], ["REJECT"])
+                    self.assertEqual(groups["🚀 节点选择"][0], "REJECT")
+                    self.assertEqual(groups["🤖 AI"][0], "🚀 节点选择")
+                    self.assertIn("DOMAIN-SUFFIX,wechat.com,DIRECT", config["rules"])
+                    self.assertEqual(groups["🍎 苹果服务"][0], "DIRECT")
 
     def test_full_template_preserves_guards_dns_groups_and_udp(self):
         import yaml

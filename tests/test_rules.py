@@ -62,7 +62,9 @@ FALLBACK = "\U0001f41f \u6f0f\u7f51\u4e4b\u9c7c"
 GAMES = "\U0001f3ae \u6e38\u620f\u5e73\u53f0"
 APPLE = "\U0001f34e \u82f9\u679c\u670d\u52a1"
 MICROSOFT = "\u24c2\ufe0f \u5fae\u8f6f\u670d\u52a1"
+DNS_EXIT = "🌐 DNS 出口"
 ENTRY = "🚀 前置"
+GUARD = "🔒 前置保护"
 LANDING = "🌄 落地ISP (双跳)"
 CHAIN_FALLBACK = "🛟 落地回落 (双跳)"
 BUSINESS_GROUPS = {TELEGRAM, AI, MEDIA, SOCIAL, MICROSOFT, APPLE, GAMES, FALLBACK}
@@ -160,7 +162,7 @@ def select_members(group, nodes):
         if selector.startswith("[]"):
             members.append(selector[2:])
         else:
-            members.extend(node for node in nodes if node not in members and re.search(selector, node))
+            members.extend(node for node in nodes if node not in members and re.search(selector, node, re.IGNORECASE))
     return members or ["DIRECT"]
 
 
@@ -234,41 +236,40 @@ class ConfigTests(unittest.TestCase):
                     self.assertIn(member[2:], [*groups, "DIRECT", "REJECT"], group)
         self.assertEqual(len(self.rules), len(set(self.rules)))
 
-    def test_select_defaults_and_optional_residential_nodes(self):
+    def test_select_defaults_and_dynamic_node_membership(self):
         groups = {group.split("`")[0]: group for group in values(self.text, "custom_proxy_group")}
         original = (ROOT / "tests/fixtures/original-groups.txt").read_text(encoding="utf-8")
-        # Only business selectors gain the new option. In particular, node
-        # selection cannot point back to its own fallback group.
         previous = values(original, "custom_proxy_group")
         self.assertEqual(list(groups), [g.split("`")[0] for g in previous] +
-                         [ENTRY, LANDING, CHAIN_FALLBACK])
+                         [DNS_EXIT, ENTRY, GUARD, LANDING, CHAIN_FALLBACK])
+        ordinary = ["SG transit", "New transit"]
+        homes = ["US " + label for label in ("家宽", "家庭", "原生", "ISP", "住宅", "静态",
+                                              "residential", "isp")]
+        nodes = [*homes, *ordinary]
         for group in previous:
-            fields = group.split("`")
-            if fields[0] in BUSINESS_GROUPS:
-                fields.insert(-1 if fields[-1] == ".*" else len(fields), "[]" + CHAIN_FALLBACK)
-            self.assertEqual(groups[fields[0]], "`".join(fields))
-        ordinary_nodes = ["Example SG", "Example US"]
-        for name in (AI, SOCIAL, GAMES, FALLBACK):
-            self.assertEqual(select_members(groups[name], ordinary_nodes)[0], NODE, name)
-        for name in (APPLE, MICROSOFT):
-            self.assertEqual(select_members(groups[name], ordinary_nodes)[0], "DIRECT", name)
-        for name in (AI, SOCIAL):
-            selectors = groups[name].split("`")[2:4]
-            for selector in selectors:
-                self.assertTrue(selector.startswith("^") and selector.endswith("$"), selector)
-            preferred, alternate = [selector[1:-1] for selector in selectors]
-            nodes = [*ordinary_nodes, alternate, preferred]
-            self.assertEqual(select_members(groups[name], nodes)[:2], [preferred, alternate])
-            self.assertEqual(select_members(groups[name], [alternate, *ordinary_nodes])[0], alternate)
+            name, kind, *fields = group.split("`")
+            if kind != "select":
+                self.assertEqual(groups[name].split("`")[1:], [kind, groups[ENTRY].split("`")[2], *fields[1:]])
+                continue
+            expected = select_members(group, ordinary)
+            if name == NODE:
+                expected.insert(expected.index("DIRECT"), "REJECT")
+            elif name in BUSINESS_GROUPS:
+                expected.insert(expected.index(ordinary[0]) if ordinary[0] in expected
+                                else len(expected), CHAIN_FALLBACK)
+            self.assertEqual(select_members(groups[name], nodes), expected, name)
+        _, kind, pattern, url, interval = groups[ENTRY].split("`")
+        self.assertEqual((kind, url, interval),
+                         ("fallback", "http://www.gstatic.com/generate_204", "300"))
+        self.assertEqual([n for n in nodes if re.search(pattern, n, re.IGNORECASE)], ordinary)
+        self.assertEqual(select_members(groups[LANDING], nodes), homes)
 
     def test_chain_proxy_declaration_and_entry_filter(self):
         groups = {g.split("`")[0]: g for g in values(self.text, "custom_proxy_group")}
-        ordinary = ["SG transit", "US new"]
-        residential = ["US " + word for word in ("家宽", "家庭", "原生", "ISP", "住宅", "静态")]
-        self.assertEqual(select_members(groups[ENTRY], ordinary + residential), ordinary)
+        self.assertEqual(groups[GUARD].split("`")[1:], ["select", "[]" + ENTRY, "[]REJECT"])
+        self.assertEqual(groups[DNS_EXIT].split("`")[1:], ["select", "[]♻️ 自动选择", "[]REJECT"])
         self.assertEqual(values(self.text, "custom_chain_proxy"),
-                         [f"{LANDING}`{ENTRY}`🌄 落地ISP -"])
-        self.assertEqual(groups[LANDING], f"{LANDING}`select`.*")
+                         [f"{LANDING}`{GUARD}`🌄 落地ISP -"])
         self.assertEqual(groups[CHAIN_FALLBACK].split("`")[1:],
                          ["fallback", "[]" + LANDING, "[]" + NODE,
                           "http://www.gstatic.com/generate_204", "300,300"])
@@ -1073,7 +1074,7 @@ class GeneratedConfigTests(unittest.TestCase):
             self.assertIn(target, available, rule)
 
     def test_select_groups_match_template(self):
-        copies = [p["name"] for p in self.config["proxies"] if p.get("dialer-proxy") == ENTRY]
+        copies = [p["name"] for p in self.config["proxies"] if p.get("dialer-proxy") == GUARD]
         nodes = [p["name"] for p in self.config["proxies"] if p["name"] not in copies]
         generated = {group["name"]: group for group in self.config["proxy-groups"]}
         for group in values(CONFIG.read_text(encoding="utf-8-sig"), "custom_proxy_group"):

@@ -1,0 +1,38 @@
+name: Sync ChatGPT Voice IPs
+
+on:
+  schedule:
+    - cron: '17 19 * * *'  # 03:17 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-openai-voice
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Validate the updater and refresh the official address list
+        run: |
+          python3 -B -m unittest discover -s tests -p 'test_voice_sync.py'
+          python3 -B tools/sync_openai_voice.py
+      - name: Commit only the voice list when it changes
+        shell: bash
+        run: |
+          file=rules/openai-ai.list
+          if git diff --quiet -- "$file"; then
+            echo "Voice addresses unchanged"
+            exit 0
+          fi
+          git diff --check -- "$file"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore: sync ChatGPT Voice IPs' -- "$file"
+          git push origin HEAD:refs/heads/main
