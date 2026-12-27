@@ -62,6 +62,14 @@ FALLBACK = "\U0001f41f \u6f0f\u7f51\u4e4b\u9c7c"
 GAMES = "\U0001f3ae \u6e38\u620f\u5e73\u53f0"
 APPLE = "\U0001f34e \u82f9\u679c\u670d\u52a1"
 MICROSOFT = "\u24c2\ufe0f \u5fae\u8f6f\u670d\u52a1"
+GOOGLE_AI_HOSTS = (
+    "ai.google.dev", "ai.studio", "aistudio.google.com", "antigravity.google",
+    "antigravity.google.com", "antigravity-unleash.goog", "deepmind.com",
+    "deepmind.google", "flow.google", "gemini.google", "gemini.google.com",
+    "generativeai.google", "generativelanguage.googleapis.com", "jules.google",
+    "labs.google", "notebook.google", "notebooklm.google", "notebooklm.google.com",
+    "opal.google", "stitch.withgoogle.com",
+)
 ONLINE = False
 CACHE_DIR = None
 GENERATED_YAML = None
@@ -271,7 +279,7 @@ class ConfigTests(unittest.TestCase):
         end = max(self.rules.index(rule) for rule in expected)
         for index, (_, source) in enumerate(self.rules):
             if "PROCESS-NAME," in source or source.endswith((
-                    ",auth0.com", ",sentry", ",stripe.com", "/overseas-ai.list",
+                    ",auth0.com", ",sentry.io", ",stripe.com", ",coze.com",
                     "/Apple.list", "/ChinaDomain.list")):
                 self.assertLess(end, index, source)
         for _, source in expected:
@@ -327,22 +335,49 @@ class ConfigTests(unittest.TestCase):
     def test_specific_services_precede_general_direct_rules(self):
         direct = self.position("/direct.txt")
         china = self.position("/ChinaDomain.list")
-        for suffix in (",gvt1.com", ",gvt2.com", ",gvt3.com", ",storage.googleapis.com",
+        for suffix in (",gvt1.com", ",gvt2.com", ",gvt3.com", ",googleapis.com",
                        ",googleapis.cn", ",xn--ngstr-lra8j.com", ",linux.sb",
-                       "/overseas-ai.list", "/YouTube.list", "/TikTok.list",
+                       "[]DOMAIN-SUFFIX,coze.com", "/YouTube.list", "/TikTok.list",
                        "/Bing.list", "/OneDrive.list", "/Microsoft.list", "/Apple.list",
                        "/Epic.list", "/Steam.list", "/Nintendo.list", "/PlayStation.list"):
             self.assertLess(self.position(suffix), min(direct, china), suffix)
-        self.assertLess(self.position("/overseas-ai.list"), self.position("/cn.list"))
+        self.assertLess(self.position("[]DOMAIN-SUFFIX,coze.com"), self.position("/cn.list"))
         self.assertNotIn("/rules/surge/all.list", self.text)
 
-    def test_ai_source_excludes_whole_process_routing(self):
-        source = self.rules[self.position("/overseas-ai.list")][1]
-        kind, url = source_type(source)
-        self.assertEqual(kind, "surge")
-        self.assertEqual(url, RAW_BASE + "rules/overseas-ai.list")
-        self.assertFalse(any(rule.startswith("PROCESS-") for rule in active_lines(
-            (ROOT / "rules/overseas-ai.list").read_text(encoding="utf-8"))))
+    def test_overseas_ai_uses_only_selected_domains(self):
+        block = self.text.split("; BEGIN OVERSEAS AI DOMAINS\n", 1)[1]
+        selected = rulesets(block.split("; END OVERSEAS AI DOMAINS", 1)[0])
+        snapshot = active_lines((ROOT / "rules/overseas-ai.list").read_text(encoding="utf-8"))
+        domains = {rule for rule in snapshot if rule.startswith(("DOMAIN,", "DOMAIN-SUFFIX,"))}
+        allowed = {"[]" + rule for rule in domains}
+        self.assertTrue(selected)
+        for policy, source in selected:
+            self.assertIn(policy, (AI, "REJECT"))
+            self.assertIn(source, allowed)
+        self.assertLess(self.rules.index(selected[-1]), self.position("/cn.list"))
+        for policy, source in self.rules:
+            self.assertFalse(source.endswith("/overseas-ai.list"), source)
+            if policy == AI:
+                self.assertTrue(source.startswith(("[]DOMAIN,", "[]DOMAIN-SUFFIX,"))
+                                or source == RAW_BASE + "rules/openai-ai.list", source)
+        # Each former domain must still have an explicit route before process fallbacks.
+        for rule in domains:
+            domain = rule.split(",")[1]
+            with self.subTest(domain=domain):
+                self.assertIn(first_match(self.inline, domain, "WeChat.exe"), (AI, NODE))
+        for domain in ("api.cursor.com", "copilot.microsoft.com", "trae-api-sg.mchost.guru",
+                       "coze.com", "openrouter.ai", "grok.x.com", "api.perplexity.ai"):
+            self.assertEqual(first_match(self.inline, domain, "WeChat.exe"), AI, domain)
+
+    def test_shared_service_names_use_domain_boundaries(self):
+        for domain in ("mysentry.example", "datadog.example", "sift.example",
+                       "fakeopenai.com", "openai.com.example.org", "sentry.baidu.com",
+                       "chatgpt-async-webps-prod.example", "gemini.google.example"):
+            self.assertEqual(first_match(self.inline, domain), FALLBACK, domain)
+            self.assertEqual(first_match(self.inline, domain, "WeChat.exe"), "DIRECT", domain)
+        for domain in ("cdn.sift.com", "ingest.sentry.io", "browser-intake-us5-datadoghq.com",
+                       "sdk-configuration.browser-intake-datadoghq.com"):
+            self.assertEqual(first_match(self.inline, domain), NODE, domain)
 
     def test_downloads_follow_destination_before_bt_fallback(self):
         self.assertFalse(any(source.endswith(("/UnBan.list", "/Download.list")) for _, source in self.rules))
@@ -354,7 +389,7 @@ class ConfigTests(unittest.TestCase):
             self.assertLess(position, self.position("/ChinaCompanyIp.list"))
 
     def test_google_and_ip_fallback_order(self):
-        for suffix in ("/overseas-ai.list", "/YouTube.list", "/GoogleCN.list"):
+        for suffix in ("[]DOMAIN-SUFFIX,coze.com", "/YouTube.list", "/GoogleCN.list"):
             self.assertLess(self.position(suffix), self.position("/Google.list"))
         for suffix in ("/ChinaCompanyIp.list", "/cncidr.txt", "/cn-ip-fallback.list"):
             self.assertLess(self.position("/gfw.txt"), self.position(suffix))
@@ -418,10 +453,11 @@ class ConfigTests(unittest.TestCase):
 
     def test_anthropic_traffic_is_locked_to_ai_group(self):
         block = self.position("[]DOMAIN-SUFFIX,anthropic.com")
-        for guard in ("[]DOMAIN-SUFFIX,auth0.com", "[]DOMAIN-KEYWORD,sentry",
-                      "/overseas-ai.list", "/Google.list", "/ChinaDomain.list", "[]FINAL"):
+        for guard in ("[]DOMAIN-SUFFIX,auth0.com", "[]DOMAIN-SUFFIX,sentry.io",
+                      "[]DOMAIN-SUFFIX,coze.com", "/Google.list", "/ChinaDomain.list", "[]FINAL"):
             self.assertLess(block, self.position(guard), guard)
-        anthropic_rules = [(policy, rule) for policy, rule in self.inline
+        first_process = self.position("[]PROCESS-NAME,com.zhiliaoapp.musically")
+        anthropic_rules = [(policy, rule) for policy, rule in self.rules[:first_process]
                            if policy != "REJECT" and ("anthropic" in rule or "claude" in rule)]
         self.assertEqual(len(anthropic_rules), 14)
         for policy, rule in anthropic_rules:
@@ -454,20 +490,16 @@ class ConfigTests(unittest.TestCase):
                 with self.subTest(domain=domain, process=process):
                     self.assertEqual(first_match(self.inline, domain, process), expected)
 
-    def test_google_suffixes_share_one_egress(self):
-        # google.com / gstatic.com / googleapis.com are pinned to one group so a
-        # single page cannot exit through two IPs: Google treats a mid-session
-        # IP change as a hijacked session (captcha, rejected logins, broken AI).
-        # Consequence: Gemini / AI Studio / generativelanguage follow their
-        # suffix into node selection instead of the AI group.
+    def test_google_services_share_node_selection(self):
+        # A common group can still change exit IP when it uses automatic selection.
         suffixes = ("google.com", "gstatic.com", "googleapis.com")
         hosts = ("google.com", "www.google.com", "accounts.google.com",
                  "myaccount.google.com", "ogs.google.com", "apis.google.com",
                  "oauth2.googleapis.com", "accounts.googleusercontent.com",
                  "dl.google.com", "cache.pack.google.com", "tools.google.com",
                  "fonts.googleapis.com", "fonts.gstatic.com", "www.gstatic.com",
-                 "ajax.googleapis.com", "gemini.google.com", "aistudio.google.com",
-                 "generativelanguage.googleapis.com")
+                 "ajax.googleapis.com", "android.clients.google.com", "recaptcha.google.com",
+                 "play.googleapis.com", "play-fe.googleapis.com", *GOOGLE_AI_HOSTS)
         for domain in hosts:
             for process in (None, "firefox.exe", "WeChat.exe", "com.tencent.mm"):
                 with self.subTest(domain=domain, process=process):
@@ -476,11 +508,14 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(first_match(self.inline, domain.upper() + "."), NODE)
         for suffix in suffixes:
             block = self.position("[]DOMAIN-SUFFIX," + suffix)
-            for later in ("/GoogleCN.list", "/ChinaDomain.list", "/overseas-ai.list",
+            for later in ("/GoogleCN.list", "/ChinaDomain.list", "[]DOMAIN-SUFFIX,coze.com",
                           "/Google.list"):
                 self.assertLess(block, self.position(later), (suffix, later))
-        # The AI group must not swallow Google again; its list entries for
-        # Gemini/AI Studio are shadowed by design.
+        # The parent rules already cover these hosts and their UDP guards.
+        for policy, source in self.rules:
+            if policy == NODE and source.startswith(("[]DOMAIN,", "[]DOMAIN-SUFFIX,")):
+                self.assertFalse(source.endswith(tuple("." + suffix for suffix in suffixes)), source)
+
         ai_rules = [(policy, rule) for policy, rule in self.inline if policy == AI]
         for domain in suffixes:
             self.assertIsNone(first_match(ai_rules, "www." + domain), domain)
@@ -739,27 +774,28 @@ class LiveRulesTests(unittest.TestCase):
             return
 
         failures = []
-        sources = 0
+        # A proxy and its REJECT guard must use the same upstream snapshot.
+        sources = {}
         for policy, source in rulesets(CONFIG.read_text(encoding="utf-8-sig")):
             if source.startswith("[]"):
                 cls.expanded.append((policy, source[2:]))
                 continue
             kind, url = source_type(source)
             try:
-                text = fetch_text(url)
-                if CACHE_DIR:
-                    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-                    name = hashlib.sha256(url.encode()).hexdigest()[:16] + ".txt"
-                    (CACHE_DIR / name).write_text(text, encoding="utf-8", newline="")
-                entries = parse_ruleset(text, kind)
-                cls.expanded.extend((policy, entry) for entry in entries)
-                sources += 1
-                print("OK", kind, url.rsplit("/", 1)[-1], len(entries), flush=True)
+                if source not in sources:
+                    text = fetch_text(url)
+                    if CACHE_DIR:
+                        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                        name = hashlib.sha256(url.encode()).hexdigest()[:16] + ".txt"
+                        (CACHE_DIR / name).write_text(text, encoding="utf-8", newline="")
+                    sources[source] = parse_ruleset(text, kind)
+                    print("OK", kind, url.rsplit("/", 1)[-1], len(sources[source]), flush=True)
+                cls.expanded.extend((policy, entry) for entry in sources[source])
             except Exception as error:
                 failures.append(f"{url}: {error}")
         if failures:
             raise AssertionError("\n".join(failures))
-        print(f"Validated {sources} remote sources; expanded {len(cls.expanded)} rules.", flush=True)
+        print(f"Validated {len(sources)} remote sources; expanded {len(cls.expanded)} rules.", flush=True)
 
     def test_expanded_payload_syntax(self):
         for _, rule in self.expanded:
@@ -795,9 +831,10 @@ class LiveRulesTests(unittest.TestCase):
             "anthropic.auth0.com": AI,
             "chatgpt.com": AI,
             "api.openai.com": AI,
-            "gemini.google.com": NODE,
-            "aistudio.google.com": NODE,
-            "generativelanguage.googleapis.com": NODE,
+            **dict.fromkeys(GOOGLE_AI_HOSTS, NODE),
+            "sentry.baidu.com": "DIRECT",
+            "sift.example.cn": "DIRECT",
+            "fakeopenai.example": FALLBACK,
             "accounts.google.com": NODE,
             "google.com": NODE,
             "www.google.com": NODE,
@@ -857,13 +894,19 @@ class LiveRulesTests(unittest.TestCase):
         networks = [ipaddress.ip_network(rule.split(",")[1])
                     for policy, rule in self.expanded
                     if policy == AI and rule.startswith(("IP-CIDR,", "IP-CIDR6,"))]
+        missing = []
         for prefix in data["prefixes"]:
             network = ipaddress.ip_network(prefix.get("ipv4Prefix") or prefix["ipv6Prefix"])
+            if not any(network.version == item.version and network.subnet_of(item)
+                       for item in networks):
+                missing.append(str(network))
+                continue
             with self.subTest(network=str(network)):
-                self.assertTrue(any(network.version == item.version and network.subnet_of(item)
-                                    for item in networks), "Refresh OpenAI voice IP rules")
                 self.assertEqual(first_match(self.expanded, "", "WeChat.exe",
                                              str(network.network_address)), AI)
+        if missing:
+            self.fail(f"Refresh OpenAI voice IP rules: {len(missing)} of {len(data['prefixes'])} "
+                      f"prefixes missing. First examples: {', '.join(missing[:5])}")
 
     def test_public_stun_precedes_domestic_process_fallback(self):
         for process in ("WeChat.exe", "Weixin", "com.tencent.mm", "com.taobao.taobao"):
@@ -929,13 +972,14 @@ class LiveRulesTests(unittest.TestCase):
                 self.assertEqual(first_match(self.expanded, domain), "DIRECT")
 
     def test_domestic_downloads_stay_direct(self):
-        for domain in ("dl.google.com", "www.bilibili.com"):
+        for domain in ("dldir1.qq.com", "www.bilibili.com"):
             with self.subTest(domain=domain):
                 self.assertEqual(first_match(self.expanded, domain), "DIRECT")
 
     def test_general_downloaders_follow_destination(self):
         cases = {
             "drive.google.com": NODE,
+            "dl.google.com": NODE,
             "raw.githubusercontent.com": NODE,
             "archive.org": NODE,
             "steamcommunity.com": GAMES,
@@ -958,7 +1002,7 @@ class LiveRulesTests(unittest.TestCase):
             "api.openai.com": AI,
             "claude.ai": AI,
             "api.anthropic.com": AI,
-            "generativelanguage.googleapis.com": AI,
+            **dict.fromkeys(GOOGLE_AI_HOSTS, NODE),
             "trae-api-sg.mchost.guru": AI,
             "abtestvm-sg.bytedance.com": AI,
             "drive.google.com": NODE,

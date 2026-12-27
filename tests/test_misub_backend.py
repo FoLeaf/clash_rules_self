@@ -73,6 +73,40 @@ class MiSubGenerationTests(unittest.TestCase):
         self.assertFalse(any(rule.startswith("AND,") for rule in config["rules"]))
 
     @unittest.skipUnless(test_runtime.CORE, "Set MIHOMO_BIN for native backend packet tests")
+    def test_ini_domain_guards_with_real_udp(self):
+        template = (ROOT / "acl4ssr-ai-chain-v2.ini").read_text(encoding="utf-8-sig")
+        generated = render(template, nodeList="socks5://127.0.0.1:9#tcp-only")
+        # Keep the actual converted domain rules in order, with a deliberate DIRECT
+        # fallback to detect any missing guard. No override script or live providers.
+        rules = [r for r in generated["rules"] if r.startswith(("DOMAIN,", "DOMAIN-SUFFIX,"))]
+        expected = []
+        for line in template.splitlines():
+            if line.startswith("ruleset="):
+                policy, source = line[len("ruleset="):].split(",", 1)
+                if source.startswith(("[]DOMAIN,", "[]DOMAIN-SUFFIX,")):
+                    expected.append(f"{source[2:]},{policy}")
+        self.assertEqual(rules, expected)
+        groups = {r.rsplit(",", 1)[1] for r in rules} - {"DIRECT", "REJECT"}
+
+        def use_ini(config):
+            return {**config, "rules": [*rules, "MATCH,DIRECT"],
+                    "proxy-groups": [{"name": name, "type": "select", "proxies": ["tcp-only"]}
+                                     for name in sorted(groups)]}
+
+        checker = test_runtime.RuntimeTests()
+        for host in ("stun.l.google.com", "api.cursor.com", "gemini.google",
+                     "play.googleapis.com", "epicgames-download1.storage.googleapis.com"):
+            with self.subTest(host=host):
+                checker.check_udp("MATCH,DIRECT", host, config_transform=use_ini)
+        for host in ("wechat.com", "sentry.example", "fakeopenai.example"):
+            with self.subTest(host=host):
+                checker.check_udp("MATCH,DIRECT", host, expected_direct=True, config_transform=use_ini)
+        with test_runtime.udp_proxy() as (port, relay):
+            checker.check_udp("MATCH,DIRECT", "api.cursor.com", proxy_port=port,
+                              config_transform=use_ini)
+            self.assertTrue(relay.recvfrom(4096)[0].endswith(b"routing-regression"))
+
+    @unittest.skipUnless(test_runtime.CORE, "Set MIHOMO_BIN for native backend packet tests")
     def test_native_backend_output_blocks_udp_fallthrough_and_keeps_supported_udp(self):
         def convert(config):
             lines = ["[custom]", "custom_proxy_group=🤖 AI`select`[]tcp-only"]
